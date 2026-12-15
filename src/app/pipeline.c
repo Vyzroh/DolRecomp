@@ -34,6 +34,65 @@
 
 #define DOLC_DEFAULT_CHUNK_INSTRUCTIONS 4096u
 
+/* DOLRECOMP_C_DIRECT_CALLS lists the code sections whose chunks may be called
+   directly from other chunks ("0,1" = DOL text0 and text1, "all" = every code
+   section). Unset means none, and every cross-chunk bl returns to the chassis.
+   Only list sections whose code stays put after boot: a direct call does not
+   pass the chassis's chunk-validity check. */
+static bool c_direct_call_section(const LoadedCodeSection* section) {
+    const char* list = getenv("DOLRECOMP_C_DIRECT_CALLS");
+    if (!list || !list[0])
+        return false;
+    if (strcmp(list, "all") == 0)
+        return true;
+    for (const char* p = list; *p;) {
+        char* end = NULL;
+        unsigned long index = strtoul(p, &end, 10);
+        if (end == p)
+            break;
+        if (index == section->index)
+            return true;
+        p = *end == ',' ? end + 1 : end;
+    }
+    return false;
+}
+
+static int compare_u32(const void* a, const void* b) {
+    u32 x = *(const u32*)a, y = *(const u32*)b;
+    return x < y ? -1 : x > y;
+}
+
+static int c_direct_call_table(const LoadedCodeSection* sections,
+                               u32 section_count, u32 chunk_instructions,
+                               u32** starts_out, u32* count_out) {
+    u32 total = 0;
+    *starts_out = NULL;
+    *count_out = 0;
+    for (u32 s = 0; s < section_count; s++)
+        if (sections[s].size && sections[s].data &&
+            c_direct_call_section(&sections[s]))
+            total += (sections[s].size / 4u + chunk_instructions - 1u) /
+                     chunk_instructions;
+    if (!total)
+        return 1;
+    u32* starts = (u32*)malloc(total * sizeof(*starts));
+    if (!starts)
+        return 0;
+    u32 n = 0;
+    for (u32 s = 0; s < section_count; s++) {
+        const LoadedCodeSection* section = &sections[s];
+        if (!section->size || !section->data || !c_direct_call_section(section))
+            continue;
+        for (u32 i = 0; i < section->size / 4u; i += chunk_instructions)
+            starts[n++] = section->address + i * 4u;
+    }
+    qsort(starts, n, sizeof(*starts), compare_u32);
+    *starts_out = starts;
+    *count_out = n;
+    printf("direct cross-chunk calls into %u chunks\n", n);
+    return 1;
+}
+
 static u32 c_chunk_instructions(void) {
     const char* configured = getenv("DOLRECOMP_C_CHUNK_INSTRUCTIONS");
     if (!configured || !configured[0])
@@ -1438,6 +1497,16 @@ int emit_code_sections_split(const LoadedCodeSection* sections,
     const u32 chunk_instructions = c_chunk_instructions();
     FunctionList funcs = {0};
     SMCAnalysis smc = {0};
+    u32* direct_call_starts = NULL;
+    u32 direct_call_count = 0;
+    if (!c_direct_call_table(sections, section_count, chunk_instructions,
+                             &direct_call_starts, &direct_call_count)) {
+        fprintf(stderr, "error: out of memory\n");
+        fclose(header);
+        fclose(manifest);
+        return 0;
+    }
+    emit_set_chunk_table(direct_call_starts, direct_call_count);
 
     for (u32 s = 0; s < section_count; s++) {
         const LoadedCodeSection* section = &sections[s];

@@ -350,6 +350,10 @@ static u32 chunk_start_for(u32 addr) {
 // Any other pc means it stopped early -- budget exhausted, an exception, a
 // tail-call elsewhere -- and only the chassis knows what to do next.
 //
+// A runtime with a host-call handler (mods, hooks) needs every guest call to
+// pass through the chassis, so the direct path is taken only while
+// ctx->host_call is NULL.
+//
 // The prototype is declared at block scope so this needs no header plumbing;
 // the definition lives in another translation unit and the linker resolves it.
 static bool emit_cross_chunk_call(FILE* out, const PPCInst* inst,
@@ -364,7 +368,7 @@ static bool emit_cross_chunk_call(FILE* out, const PPCInst* inst,
         return false;
 
     fprintf(out, "            ctx->pc = 0x%08Xu;\n", inst->branch_target);
-    fprintf(out, "            if (dolrecomp_call_enter()) {\n");
+    fprintf(out, "            if (!ctx->host_call && dolrecomp_call_enter()) {\n");
     fprintf(out, "                void func_%08X(CPUState* ctx);\n", target_chunk);
     fprintf(out, "                func_%08X(ctx);\n", target_chunk);
     fprintf(out, "                dolrecomp_call_leave();\n");
