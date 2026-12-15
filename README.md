@@ -1,5 +1,16 @@
 # DolRecomp
 
+## About this fork
+
+This is Vyzroh's fork of [ExpansionPak/DolRecomp](https://github.com/ExpansionPak/DolRecomp), used by the [Super Mario Galaxy 2 recomp](https://github.com/Vyzroh/smg2-recomp). Its changes are on the `smg2-native` branch. It differs from upstream in these ways:
+
+- **Cache and system-register instructions are lifted natively.** `dcbst`, `dcbf`, `dcbi` and `icbi` call `ppc_cache_control`. `mfspr` and `mtspr` of SPRs outside `CPUState` call `ppc_mfspr` and `ppc_mtspr`, and `mtspr` ends the block. Only truly unknown instructions fall back to the host.
+- **Direct cross-chunk calls.** `DOLRECOMP_C_DIRECT_CALLS` lists the code sections whose chunks other chunks may call directly: `0,1` for DOL text0 and text1, or `all`. When it is unset (the default) nothing changes. When it is set, the C pipeline builds the chunk table that `emit_cross_chunk_call` needs, so a `bl` into those sections calls the target chunk and resumes inline when it returns.
+  - This path is taken only while `ctx->host_call` is NULL, because it skips the chassis's host-call and chunk-validity checks.
+  - Only list sections whose code stays put after boot.
+  - In Super Mario Galaxy 2 this cut dispatches about 3x and raised a heavy scene from about 36 to about 45 fps.
+
+
 DolRecomp is a static recompiler for GameCube and Wii.
 
 
