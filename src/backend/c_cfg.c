@@ -6,57 +6,29 @@
 #include <string.h>
 
 static bool instruction_uses_fallback(const PPCInst* inst) {
-    switch (inst->op) {
-    case PPC_OP_DCBST:
-    case PPC_OP_DCBF:
-    case PPC_OP_DCBI:
-    case PPC_OP_ICBI:
-    case PPC_OP_UNKNOWN:
+    return inst->op == PPC_OP_UNKNOWN;
+}
+
+// SPRs the emitter maps onto CPUState fields. Every other one goes through the
+// host's SPR hooks.
+static bool spr_is_cpu_state(u32 spr) {
+    switch (spr) {
+    case 1:
+    case 8:
+    case 9:
+    case 26:
+    case 27:
+    case 282:
+    case 912:
+    case 913:
+    case 914:
+    case 915:
+    case 916:
+    case 917:
+    case 918:
+    case 919:
+    case 920:
         return true;
-    case PPC_OP_MFSPR:
-        switch (inst->spr) {
-        case 1:
-        case 8:
-        case 9:
-        case 26:
-        case 27:
-        case 268:
-        case 269:
-        case 282:
-        case 912:
-        case 913:
-        case 914:
-        case 915:
-        case 916:
-        case 917:
-        case 918:
-        case 919:
-        case 920:
-            return false;
-        default:
-            return true;
-        }
-    case PPC_OP_MTSPR:
-        switch (inst->spr) {
-        case 1:
-        case 8:
-        case 9:
-        case 26:
-        case 27:
-        case 282:
-        case 912:
-        case 913:
-        case 914:
-        case 915:
-        case 916:
-        case 917:
-        case 918:
-        case 919:
-        case 920:
-            return false;
-        default:
-            return true;
-        }
     default:
         return false;
     }
@@ -70,7 +42,10 @@ static bool instruction_ends_block(const PPCInst* inst) {
     case PPC_OP_BCCTR:
     case PPC_OP_SC:
     case PPC_OP_RFI:
+    case PPC_OP_ICBI:
         return true;
+    case PPC_OP_MTSPR:
+        return !spr_is_cpu_state(inst->spr);
     default:
         return instruction_uses_fallback(inst);
     }
@@ -101,7 +76,12 @@ static u32 instruction_cycles(const PPCInst* inst) {
     case PPC_OP_DIVWUO:
         return 40;
     case PPC_OP_DCBZ:
+    case PPC_OP_DCBST:
+    case PPC_OP_DCBF:
+    case PPC_OP_DCBI:
         return 5;
+    case PPC_OP_ICBI:
+        return 4;
     case PPC_OP_DCBTST:
     case PPC_OP_DCBT:
         return 2;
@@ -238,6 +218,9 @@ static bool instruction_is_outlinable(const PPCInst* inst) {
     case PPC_OP_STHUX:
     case PPC_OP_STWBRX:
     case PPC_OP_STHBRX:
+    case PPC_OP_DCBST:
+    case PPC_OP_DCBF:
+    case PPC_OP_DCBI:
         return true;
     default:
         return false;
@@ -351,8 +334,7 @@ bool c_function_cfg_can_loop_directly(const CFunctionCFG* cfg,
     u32 first = (branch->branch_target - function_address) / 4u;
     for (u32 i = first; i <= branch_index; ++i) {
         if (insts[i].op == PPC_OP_MFTB ||
-            (insts[i].op == PPC_OP_MFSPR &&
-             (insts[i].spr == 268 || insts[i].spr == 269))) {
+            (insts[i].op == PPC_OP_MFSPR && !spr_is_cpu_state(insts[i].spr))) {
             return false;
         }
     }

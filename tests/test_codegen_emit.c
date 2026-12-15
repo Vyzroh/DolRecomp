@@ -177,6 +177,16 @@ int main(int argc, char** argv) {
     if (!emit_function(out, paired_merge, 2, BASE + 0x1070))
         return 1;
 
+    PPCInst host_ops[6];
+    host_ops[0] = ppc_decode(0x7C0018ACu, BASE + 0x1078);  // dcbf r0, r3
+    host_ops[1] = ppc_decode(0x7CB602A6u, BASE + 0x107C);  // mfspr r5, DEC
+    host_ops[2] = ppc_decode(0x7CB603A6u, BASE + 0x1080);  // mtspr DEC, r5
+    host_ops[3] = ppc_decode(0x7C001FACu, BASE + 0x1084);  // icbi r0, r3
+    host_ops[4] = ppc_decode(0x7CD3FBA6u, BASE + 0x1088);  // mtspr HID4, r6
+    host_ops[5] = ppc_decode(0x4E800020u, BASE + 0x108C);
+    if (!emit_function(out, host_ops, 6, BASE + 0x1078))
+        return 1;
+
     FunctionList funcs = {0};
     if (!function_list_add(&funcs, BASE, BASE + (u32)count * 4u) ||
         !function_list_add(&funcs, BASE + 0x1000, BASE + 0x100C) ||
@@ -187,7 +197,8 @@ int main(int argc, char** argv) {
         !function_list_add(&funcs, BASE + 0x1040, BASE + 0x1058) ||
         !function_list_add(&funcs, BASE + 0x1060, BASE + 0x1068) ||
         !function_list_add(&funcs, BASE + 0x1068, BASE + 0x1070) ||
-        !function_list_add(&funcs, BASE + 0x1070, BASE + 0x1078)) {
+        !function_list_add(&funcs, BASE + 0x1070, BASE + 0x1078) ||
+        !function_list_add(&funcs, BASE + 0x1078, BASE + 0x1090)) {
         function_list_free(&funcs);
         free(insts);
         if (out != stdout) fclose(out);

@@ -9,6 +9,39 @@ void func_80004040(CPUState* ctx);
 void func_80004060(CPUState* ctx);
 void func_80004068(CPUState* ctx);
 void func_80004070(CPUState* ctx);
+void func_80004078(CPUState* ctx);
+
+static u32 cache_calls;
+static u32 last_cache_op;
+static u32 last_cache_ea;
+static u32 fallback_calls;
+static u32 spr_writes[1024];
+
+static void on_cache(CPUState* cpu, u8 operation, u32 ea, u32 cia) {
+    (void)cpu;
+    (void)cia;
+    cache_calls++;
+    last_cache_op = operation;
+    last_cache_ea = ea;
+}
+
+static u32 on_spr_read(CPUState* cpu, u16 spr, u32 cia) {
+    (void)cpu;
+    (void)cia;
+    return 0x1000u + spr;
+}
+
+static void on_spr_write(CPUState* cpu, u16 spr, u32 value, u32 cia) {
+    (void)cpu;
+    (void)cia;
+    spr_writes[spr] = value;
+}
+
+static void on_fallback(CPUState* cpu, u32 raw, u32 cia) {
+    (void)raw;
+    fallback_calls++;
+    cpu->pc = cia + 4u;
+}
 
 static u64 bits_of(f64 value) {
     u64 bits;
@@ -92,6 +125,37 @@ int main(void) {
                 compare_ok, record_ok, merge_ok, cpu.fpscr, cpu.cr);
     }
 
+    // Cache and system-register instructions go straight to the host hooks.
+    cpu.cache_control = on_cache;
+    cpu.spr_read = on_spr_read;
+    cpu.spr_write = on_spr_write;
+    cpu.instruction_fallback = on_fallback;
+    cpu.gpr[3] = 0x80002000u;
+    cpu.gpr[6] = 0x83900000u;
+    cpu.downcount = 0;
+    cpu.pc = 0x80004078u;
+    func_80004078(&cpu);
+    int host_ok = cpu.pc == 0x80004084u && cache_calls == 1 &&
+                  last_cache_op == PPC_CACHE_DCBF &&
+                  last_cache_ea == 0x80002000u && cpu.gpr[5] == 0x1016u &&
+                  spr_writes[22] == 0x1016u && cpu.downcount == -8;
+    func_80004078(&cpu);
+    host_ok = host_ok && cpu.pc == 0x80004088u && cache_calls == 2 &&
+              last_cache_op == PPC_CACHE_ICBI;
+    func_80004078(&cpu);
+    host_ok = host_ok && cpu.pc == 0x8000408Cu &&
+              spr_writes[1011] == 0x83900000u && cpu.exception == 0 &&
+              fallback_calls == 0;
+    if (!host_ok) {
+        fprintf(stderr,
+                "host ops pc=%08X cache=%u/%u ea=%08X r5=%08X dec=%08X "
+                "hid4=%08X downcount=%lld exc=%u fallback=%u\n",
+                cpu.pc, cache_calls, last_cache_op, last_cache_ea, cpu.gpr[5],
+                spr_writes[22], spr_writes[1011], (long long)cpu.downcount,
+                (unsigned)cpu.exception, fallback_calls);
+    }
+
     cpu_free(&cpu);
-    return !(integer_ok && memory_ok && compare_ok && record_ok && merge_ok);
+    return !(integer_ok && memory_ok && compare_ok && record_ok && merge_ok &&
+             host_ok);
 }

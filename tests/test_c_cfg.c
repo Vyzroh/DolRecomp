@@ -102,10 +102,39 @@ static void test_memory_loop(void) {
     c_function_cfg_destroy(&cfg);
 }
 
+static void test_host_instructions(void) {
+    static const u32 words[] = {
+        0x7C0018ACu,  // dcbf r0, r3
+        0x38630020u,  // addi r3, r3, 32
+        0x4200FFF8u,  // bdnz -8
+        0x7CB602A6u,  // mfspr r5, DEC
+        0x7CB603A6u,  // mtspr DEC, r5
+        0x7C001FACu,  // icbi r0, r3
+        0x4E800020u,
+    };
+    PPCInst insts[sizeof(words) / sizeof(words[0])];
+    for (u32 i = 0; i < sizeof(words) / sizeof(words[0]); ++i)
+        insts[i] = ppc_decode(words[i], BASE + i * 4u);
+
+    CFunctionCFG cfg;
+    check(c_function_cfg_build(&cfg, insts, 7, BASE), "build host op CFG");
+    check(insts[0].op == PPC_OP_DCBF && insts[3].op == PPC_OP_MFSPR &&
+              insts[4].op == PPC_OP_MTSPR && insts[5].op == PPC_OP_ICBI,
+          "decode host ops");
+    check(cfg.loop_ends[0] == 2 && cfg.block_cycles[0] == 7,
+          "flush a cache range in one native loop");
+    check(!cfg.leaders[4] && cfg.leaders[5] && cfg.leaders[6],
+          "return to the host after DEC writes and icbi only");
+    check(cfg.block_cycles[3] == 3 && cfg.block_cycles[5] == 4,
+          "charge host ops");
+    c_function_cfg_destroy(&cfg);
+}
+
 int main(void) {
     test_integer_loop();
     test_timebase_loop();
     test_local_call();
     test_memory_loop();
+    test_host_instructions();
     return failures != 0;
 }
